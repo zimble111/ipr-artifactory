@@ -149,8 +149,8 @@ def package_tile_state(tiles, label):
     return "disabled" if disabled else "enabled"
 
 
-def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False):
-    if not observe_only and is_shown(page.get_by_text(key, exact=True)):
+def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False, inspect_virtual=False):
+    if key and not observe_only and is_shown(page.get_by_text(key, exact=True)):
         return
     print("UI stage: repository creation control", flush=True)
     button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click(timeout=8000)
@@ -233,6 +233,22 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
     elif is_shown(search):
         diagnose_picker(page)
         raise RuntimeError("Package search is visible outside the verified modal structure")
+    if inspect_virtual:
+        # Only known labels and button metadata. Never print field values or page HTML.
+        for label in ("Available Repositories", "Selected Repositories", "maven-central"):
+            print(f"OSS Virtual editor label {label}: {is_shown(page.get_by_text(label, exact=True))}", flush=True)
+        controls = page.locator("button").filter(visible=True)
+        for control in controls.all():
+            classes = (control.get_attribute("class") or "").split()
+            icons = control.locator('[class*="arrow"]').count()
+            title = control.get_attribute("title") or control.get_attribute("aria-label") or ""
+            text = " ".join(control.inner_text(timeout=1200).split())
+            known_name = re.fullmatch(r"(?:Add|Remove|Move|Select)(?: (?:Selected|All|Right|Left))?|[<>→←›‹]", title or text, re.I)
+            if icons or any("transfer" in item.lower() for item in classes) or known_name:
+                safe_classes = [item for item in classes if re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", item)][:5]
+                print("OSS Virtual editor move control:", safe_classes, known_name.group(0) if known_name else "",
+                      f"arrow_children={icons}; enabled={control.is_enabled()}", flush=True)
+        return
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
@@ -240,8 +256,12 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
         raise RuntimeError("Repository key was not retained by the form")
     field.press("Tab", timeout=4000)  # Commit any validation that runs on blur.
     if upstream is not None:
-        ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
-              page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10).fill(upstream)
+        url_field = ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
+                          page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10)
+        url_field.fill(upstream)
+        if url_field.input_value() != upstream:
+            raise RuntimeError("Remote URL was not retained by the form")
+        url_field.press("Tab", timeout=4000)
     print("UI stage: submit repository form", flush=True)
     submit_candidates = page.get_by_role(
         "button", name=re.compile(rf"^(?:Create\s+{kind}\s+Repository|Save\s*(?:&|and)\s*Finish)$", re.I)
@@ -313,15 +333,18 @@ def main():
                     except (RuntimeError,PlaywrightTimeout) as err:
                         print("Репозиторий не подтверждён:",key,type(err).__name__)
                         repositories(page)
-                # Read only: no Maven tile click, form submission, or screenshots.
-                for kind in ("Remote", "Virtual"):
-                    try:
-                        page.goto(BASE+"/ui/admin/repositories/local", wait_until="domcontentloaded")
-                        repositories(page)
-                        state = new_repo(page, "", kind, "Maven", observe_only=True)
-                    except (RuntimeError, PlaywrightTimeout):
-                        state = "not-observed"
-                    print(f"OSS Maven picker ({kind}): {state}", flush=True)
+                try:
+                    repositories(page)
+                    new_repo(page, "maven-central", kind="Remote", package="Maven",
+                             upstream="https://repo1.maven.org/maven2")
+                    print("OSS Maven Remote maven-central: confirmed in UI", flush=True)
+                except (RuntimeError, PlaywrightTimeout) as err:
+                    print("OSS Maven Remote maven-central: not confirmed", type(err).__name__, flush=True)
+                try:
+                    repositories(page)
+                    new_repo(page, "", kind="Virtual", package="Maven", inspect_virtual=True)
+                except (RuntimeError, PlaywrightTimeout) as err:
+                    print("OSS Virtual editor: not observed", type(err).__name__, flush=True)
             else:
                 raise RuntimeError("Неизвестный режим")
         except (RuntimeError,PlaywrightTimeout) as err:
