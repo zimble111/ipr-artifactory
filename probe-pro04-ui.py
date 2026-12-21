@@ -46,6 +46,19 @@ def observe(page, label, roles, seconds=5):
     return enabled[0][1] if enabled else None
 
 
+def activate(node, label):
+    try:
+        # Probe pointer actionability first, so fallback does not repeat a click.
+        node.click(trial=True, timeout=3000)
+    except BrowserTimeout as err:
+        if not node.is_visible() or not node.is_enabled():
+            raise err
+        print(f"{label}: pointer preflight timed out; using standard Enter activation", flush=True)
+        node.press("Enter", timeout=7000)
+    else:
+        node.click(timeout=7000)
+
+
 def license_indicator(page):
     # Return only a constant classification, never page content.
     terms = re.compile(r"requires (?:an? )?(?:Artifactory )?Pro|upgrade (?:your|to)|license required|not available in (?:this|the) edition", re.I)
@@ -74,7 +87,7 @@ def main():
                     or page.locator('input[type="password"]').filter(visible=True).count()):
                 print("Unexpected login state; no entitlement conclusion.")
                 return 3
-            admin.click(timeout=7000)
+            activate(admin, "Administration")
 
             nav_roles = ("link", "button", "menuitem", "tab", "treeitem")
             permissions = observe(page, "Permissions", nav_roles, seconds=2)
@@ -83,12 +96,12 @@ def main():
                 if management is None:
                     print("User-management navigation not established; no entitlement conclusion.")
                     return 4
-                management.click(timeout=7000)
+                activate(management, "User Management")
                 permissions = observe(page, "Permissions", nav_roles, seconds=8)
             if permissions is None:
                 print(f"Permissions view not accessible; visible edition message={license_indicator(page)}")
                 return 4
-            permissions.click(timeout=7000)
+            activate(permissions, "Permissions")
 
             create = observe(page, "New Permission", ("button", "link", "menuitem"), seconds=10)
             if create is None:
@@ -97,7 +110,7 @@ def main():
                     print(f"Permission creation control not operable; visible edition message={license_indicator(page)}")
                     return 5
                 create = alternative
-            create.click(timeout=7000)  # Open only; no fields filled, no save clicked.
+            activate(create, "Permission form")  # Open only; no fields filled, no save clicked.
             seen = []
             for label in ("Repositories", "Users", "Groups", "Read", "Deploy/Cache", "Delete/Overwrite",
                           "Save", "Create", "Cancel"):
