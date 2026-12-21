@@ -24,3 +24,9 @@ https://github.com/zimble111/ipr-artifactory/actions/runs/50907814845
 13. Конвейер grep | cut | sort вернул SHA-256 версии 1.0.0, совпадающий с шагом 10.
 14. правильная SHA-256 принята (HTTP 201), неверная 0000 отклонена (HTTP 409).
 15. AQL по пути версии 1.0.0 вернул ровно одну запись: myapp/1.0.0/myapp-1.0.0.tar.gz.
+
+Скриншоты отдельного локального прогона Artifactory OSS:
+Task03, главный экран: https://github.com/zimble111/ipr-artifactory/blob/main/evidence/screenshots/basic-03-home.png
+Task04, myapp-local в списке: https://github.com/zimble111/ipr-artifactory/blob/main/evidence/screenshots/basic-04-repositories.png
+Task08, контрольные суммы файла: https://github.com/zimble111/ipr-artifactory/blob/main/evidence/screenshots/basic-08-checksums.png
+Task11, версии 1.0.0 и 1.0.1: https://github.com/zimble111/ipr-artifactory/blob/main/evidence/screenshots/basic-11-versions.png

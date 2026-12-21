@@ -19,8 +19,11 @@ Pro10 — workflow готов: .github/workflows/publish.yml.
 https://github.com/zimble111/ipr-artifactory/blob/main/.github/workflows/publish.yml
 
 Pro06 — на стенде в прогоне № 26 через UI создан удалённый Maven-репозиторий maven-central.
-JUnit 4.13.2 скачан дважды с HTTP 200 (0,197637 и 0,007683 с). Файл размером 384581 байт подтверждён в maven-central-cache через Storage API (HTTP 200). Скриншот дерева кэша не приложен.
+JUnit 4.13.2 скачан дважды с HTTP 200 (0,197637 и 0,007683 с). Файл размером 384581 байт подтверждён в maven-central-cache через Storage API (HTTP 200).
 Журнал: https://github.com/zimble111/ipr-artifactory/actions/runs/50919367436/job/157183924048
 В отдельном прогоне № 28 скачивание вернуло HTTP 404. Успешный прогон № 26 подтверждён, но результат воспроизвёлся не во всех прогонах.
 
 Pro04 и Pro07: функциональное выполнение на реальном стенде пока не подтверждено.
+
+Pro06 — повторение на локальном OSS: 0,427500 и 0,022640 с, оба скачивания HTTP 200; файл в кэше 384581 байт, SHA-256 совпала.
+Скриншот дерева кэша: https://github.com/zimble111/ipr-artifactory/blob/main/evidence/screenshots/pro-06-maven-cache.png
