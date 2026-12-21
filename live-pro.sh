@@ -177,12 +177,9 @@ pro06() {
   echo 'Cache presence verified via API. The teacher requests a screenshot; this text is not a screenshot.'
 }
 pro07() {
-  local code
-  code=$(api /artifactory/api/repositories/maven-central)
-  require_code "$code" 200 'Check Maven member repo' || skip 'Pro06 repository prerequisite is unavailable.'
-  repo_config myapp-all virtual maven '{"key":"myapp-all","rclass":"virtual","packageType":"maven","repositories":["maven-central"]}'
-  "$PRO" virtual-test ||
-    skip 'The virtual repository did not return JUnit; verify outbound Maven Central and edition support.'
+  require_maven_repo maven-central remote
+  require_maven_repo myapp-all virtual
+  "$PRO" virtual-test
 }
 pro08() {
   local code key
@@ -230,6 +227,9 @@ for case_number in 01 02 03 04 05 06 07 08 09; do
   fi
   printf '%s\t%s\t%s\n' "$name" "$state" "$status" >>"$SUMMARY"
   printf '%s: %s (exit %s); %s\n' "$name" "$state" "$status" "$OUT/$name.log"
+  if [[ "$name" == pro07 ]]; then
+    grep -E '^myapp-all/junit/junit/4[.]13[.]2/junit-4[.]13[.]2[.]jar: HTTP [0-9]{3}; [0-9.]+ s$' "$OUT/$name.log" || true
+  fi
   if [[ "$name" == pro06 ]]; then
     # Export only the fixed artifact path, HTTP status, and timing for text evidence.
     grep -E '^(maven-central/junit/junit/4[.]13[.]2/junit-4[.]13[.]2[.]jar: HTTP [0-9]{3}; [0-9.]+ s|Read cached item via Artifactory storage API: HTTP [0-9]{3})$' "$OUT/$name.log" || true

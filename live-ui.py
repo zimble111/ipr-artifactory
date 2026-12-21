@@ -179,7 +179,74 @@ def remote_url_field(page, timeout=10):
     raise RuntimeError("Expected one editable input associated with the visible Remote URL label")
 
 
-def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False, inspect_virtual=False):
+def select_native_virtual_member(page, member):
+    # A native multiple select is safe only when it is itself explicitly
+    # labelled as the selected repositories, not when it is the source list.
+    label = re.compile(r"^\s*Selected Repositories\s*\*?\s*$", re.I)
+    controls = page.get_by_label(label).and_(page.locator("select[multiple]")).filter(visible=True).all()
+    if len(controls) != 1 or not controls[0].is_enabled():
+        return False
+    control = controls[0]
+    matches = [o for o in control.locator("option").all() if o.inner_text(timeout=1200).strip() == member]
+    if len(matches) != 1 or not matches[0].is_enabled():
+        return False
+    control.select_option(label=member)
+    return control.evaluate("(el) => Array.from(el.selectedOptions, opt => opt.text.trim())") == [member]
+
+
+def select_transfer_virtual_member(page, member):
+    # The documented Available → Selected workflow. Require explicitly named,
+    # distinct lists and a single accessible one-item move control.
+    source = page.get_by_role("listbox", name=re.compile(r"^Available Repositories$", re.I)).filter(visible=True).all()
+    dest = page.get_by_role("listbox", name=re.compile(r"^Selected Repositories$", re.I)).filter(visible=True).all()
+    if len(source) != 1 or len(dest) != 1:
+        return False
+    source, dest = source[0], dest[0]
+    items = source.get_by_role("option", name=member, exact=True).all()
+    if len(items) != 1 or not items[0].is_enabled():
+        return False
+    moves = page.get_by_role("button", name=re.compile(r"^(?:Add Selected|Move (?:Selected )?Right|[>→›])$", re.I)).filter(visible=True).all()
+    if len(moves) != 1:
+        return False
+    items[0].click(timeout=4000)
+    if items[0].get_attribute("aria-selected") != "true" or not moves[0].is_enabled():
+        return False
+    moves[0].click(timeout=4000)
+    included = dest.get_by_role("option", name=member, exact=True)
+    ready(included, timeout=5)
+    return included.count() == 1 and dest.get_by_role("option").count() == 1 and source.get_by_role("option", name=member, exact=True).count() == 0
+
+
+def describe_virtual_member_controls(page, member):
+    # Only the matching public repository name, known labels, tag/role,
+    # safe CSS tokens, and names (not values) of nearby data attributes.
+    info = page.evaluate(r"""(member) => {
+        const visible = el => !!(el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+        const norm = s => (s || '').replace(/\s+/g,' ').trim();
+        const allowed = /^(?:Available Repositories|Selected Repositories|Included Repositories|Repositories|Add(?: (?:Selected|Repository))?|Remove(?: Selected)?|Move(?: Selected)? (?:Right|Left)|[<>→←›‹])$/i;
+        const safe = s => allowed.test(norm(s)) ? norm(s) : '';
+        const describe = el => ({
+          tag: el.tagName, role: /^[a-z-]{1,30}$/.test(el.getAttribute('role') || '') ? el.getAttribute('role') : '',
+          classes: [...el.classList].filter(x => /^[a-z0-9_-]{1,45}$/i.test(x)).slice(0,6),
+          title: safe(el.getAttribute('title')), ariaLabel: safe(el.getAttribute('aria-label')),
+          disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+          dataNames: el.getAttributeNames().filter(x => /^data-[a-z0-9_-]{1,36}$/i.test(x)).slice(0,5)
+        });
+        const matching = [...document.querySelectorAll('span,label,li,td,option,button,[role=option],[role=checkbox]')]
+          .filter(el => visible(el) && norm(el.textContent) === member).slice(0,2);
+        return matching.map(el => {
+          const chain = [];
+          for (let p = el; p && chain.length < 4; p = p.parentElement) {
+            chain.push({node:describe(p), controls:[...p.querySelectorAll('button,select,[role=listbox],[role=checkbox]')]
+                       .filter(visible).slice(0,4).map(describe)});
+          }
+          return chain;
+        });
+      }""", member)
+    print("OSS Virtual exact member structure:", info, flush=True)
+
+
+def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False, inspect_virtual=False, virtual_member=None):
     if key and not observe_only and is_shown(page.get_by_text(key, exact=True)):
         return
     print("UI stage: repository creation control", flush=True)
@@ -279,6 +346,8 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
                 print("OSS Virtual editor move control:", safe_classes, known_name.group(0) if known_name else "",
                       f"arrow_children={icons}; enabled={control.is_enabled()}", flush=True)
         return
+    if virtual_member is not None:
+        describe_virtual_member_controls(page, virtual_member)
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
@@ -295,6 +364,10 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
             raise RuntimeError("Remote URL was not retained by the form")
         url_field.press("Tab", timeout=4000)
         print("UI stage: Remote URL retained after blur", flush=True)
+    if virtual_member is not None:
+        if not (select_native_virtual_member(page, virtual_member) or select_transfer_virtual_member(page, virtual_member)):
+            raise RuntimeError("Virtual member not proven; Save not clicked")
+        print(f"OSS Virtual confirmed selected member: {virtual_member}", flush=True)
     print("UI stage: submit repository form", flush=True)
     submit_candidates = page.get_by_role(
         "button", name=re.compile(rf"^(?:Create\s+{kind}\s+Repository|Save\s*(?:&|and)\s*Finish)$", re.I)
@@ -404,20 +477,23 @@ def main():
                         repositories(page)
                     if not pro_repo_checkpoint("after-" + key):
                         return
+                remote_ready = False
                 try:
                     repositories(page)
                     new_repo(page, "maven-central", kind="Remote", package="Maven",
                              upstream="https://repo1.maven.org/maven2")
+                    remote_ready = True
                     print("OSS Maven Remote maven-central: confirmed in UI", flush=True)
                 except (RuntimeError, PlaywrightTimeout) as err:
                     print("OSS Maven Remote maven-central: not confirmed", type(err).__name__, flush=True)
-                if not pro_repo_checkpoint("after-maven-remote"):
+                if not pro_repo_checkpoint("after-maven-remote") or not remote_ready:
                     return
                 try:
                     repositories(page)
-                    new_repo(page, "", kind="Virtual", package="Maven", inspect_virtual=True)
+                    new_repo(page, "myapp-all", kind="Virtual", package="Maven", virtual_member="maven-central")
+                    print("OSS Maven Virtual myapp-all: confirmed in UI", flush=True)
                 except (RuntimeError, PlaywrightTimeout) as err:
-                    print("OSS Virtual editor: not observed", type(err).__name__, flush=True)
+                    print("OSS Virtual creation: not confirmed", type(err).__name__, flush=True)
                 pro_repo_checkpoint("after-maven-virtual-form")
             else:
                 raise RuntimeError("Неизвестный режим")
