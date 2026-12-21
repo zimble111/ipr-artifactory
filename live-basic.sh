@@ -90,6 +90,7 @@ new_admin=$(get_or_put "$ART_PASSWORD" --output "$BASIC_OUT/04-existing-reposito
   printf 'GET /artifactory/api/repositories with initial credentials: HTTP %s\n' "$bad_default"
   printf 'GET /artifactory/api/repositories with configured credentials: HTTP %s\n' "$new_admin"
 } > "$BASIC_OUT/03-auth-http.txt"
+printf 'Credential verification HTTP statuses: initial=%s configured=%s\n' "$bad_default" "$new_admin"
 [[ "$bad_default" == 401 && "$new_admin" == 200 ]] || die 'Expected initial credentials rejected and configured credentials accepted; see 03-auth-http.txt.'
 jq -e --arg key myapp-local 'any(.[]; .key == $key and (.type|ascii_downcase) == "local" and (.packageType|ascii_downcase) == "generic")' \
   "$BASIC_OUT/04-existing-repositories.json" >/dev/null || {
