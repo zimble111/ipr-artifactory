@@ -98,13 +98,13 @@ def repositories(page):
             pass
     except RuntimeError:
         page.goto(BASE+"/ui/admin/repositories/local",wait_until="domcontentloaded")
-    button(page,r"^Add Repositor(y|ies)$",timeout=12)
+    button(page,r"^(Add Repositor(y|ies)|Create a Repository)$",timeout=12)
 
 
 def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if is_shown(page.get_by_text(key, exact=True)):
         return
-    button(page, r"^Add Repositor(y|ies)$").click()
+    button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click()
     button(page, rf"^{kind}( Repository)?$").click()
     button(page, rf"^{package}$",timeout=10).click()
     field = ready(page.get_by_role("textbox",name=re.compile("repository key",re.I)),
@@ -114,7 +114,7 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if upstream is not None:
         ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
               page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10).fill(upstream)
-    button(page,r"^(Save & Finish|Create( Local| Remote)? Repository|Save|Create)$",timeout=8).click()
+    button(page,r"^(Save\s*(?:&|and)\s*Finish|Create( Local| Remote| Virtual)? Repository|Create a Repository|Save|Create)$",timeout=8).click()
     ready(page.get_by_text(key,exact=True),timeout=15)
 
 
