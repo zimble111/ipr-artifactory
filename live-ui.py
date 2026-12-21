@@ -161,11 +161,45 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
+    if field.input_value() != key:
+        raise RuntimeError("Repository key was not retained by the form")
+    field.press("Tab", timeout=4000)  # Commit any validation that runs on blur.
     if upstream is not None:
         ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
               page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10).fill(upstream)
     print("UI stage: submit repository form", flush=True)
-    button(page, rf"^(Create {kind} Repository|Save\s*(?:&|and)\s*Finish|Save|Create)$", timeout=10).click(timeout=8000)
+    picker = page.get_by_role("dialog").filter(has=chooser)
+    if is_shown(picker):
+        selected_package = picker.get_by_role("button", name=package_label)
+        ready(selected_package, timeout=5).click(timeout=5000)
+        if is_shown(picker):
+            raise RuntimeError("Package chooser still open; repository form not submitted")
+        field = ready(*key_fields, timeout=10)
+        if field.input_value() != key:
+            field.fill(key)
+            field.press("Tab", timeout=4000)
+        if field.input_value() != key:
+            raise RuntimeError("Repository key was not retained after package selection")
+    submit_candidates = page.get_by_role(
+        "button", name=re.compile(rf"^(?:Create\s+{kind}\s+Repository|Save\s*(?:&|and)\s*Finish)$", re.I)
+    ).filter(visible=True)
+    submit = ready(submit_candidates, timeout=10)
+    if submit_candidates.count() != 1:
+        raise RuntimeError("Expected one visible repository form submit control")
+    try:
+        # Trial verifies the pointer can reach the control, without submitting.
+        submit.click(trial=True, timeout=3000)
+    except PlaywrightTimeout as err:
+        message = str(err)
+        reason = next((token for token in ("intercepts pointer events", "not stable", "not visible", "not enabled")
+                       if token in message), "pointer actionability timeout")
+        print("UI submit trial:", reason, flush=True)
+        if not submit.is_visible() or not submit.is_enabled() or field.input_value() != key or is_shown(picker):
+            raise RuntimeError("Repository form submit is not visible and enabled") from err
+        submit.press("Enter", timeout=5000)
+    else:
+        submit.click(timeout=6500)
+    print("UI stage: repository submit activated; verifying listing", flush=True)
     ready(page.get_by_text(key,exact=True),timeout=15)
 
 
