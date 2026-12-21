@@ -151,6 +151,34 @@ def package_tile_state(tiles, label):
     return "disabled" if disabled else "enabled"
 
 
+def remote_url_field(page, timeout=10):
+    # JFrog documents the mandatory external "URL" field on Basic.
+    # Require its own accessible label, or one exact visible label with one
+    # nearby textbox. Do not select by input order, placeholder alone, or a hidden form.
+    label = re.compile(r"^\s*\*?\s*(?:Remote\s+)?URL\s*\*?\s*$", re.I)
+    text_types = 'input:not([type]),input[type="text"],input[type="url"]'
+    editable = page.locator(text_types).filter(visible=True)
+    direct = page.get_by_label(label).or_(page.get_by_role("textbox", name=label)).and_(editable)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        named = direct.all()
+        if len(named) == 1 and named[0].is_enabled() and named[0].is_editable():
+            return named[0]
+        if not named:
+            labels = page.get_by_text(label, exact=True).filter(visible=True).all()
+            if len(labels) == 1:
+                group = labels[0]
+                for _ in range(3):
+                    group = group.locator("xpath=..")
+                    candidates = group.locator(text_types).filter(visible=True).all()
+                    if candidates:
+                        if len(candidates) == 1 and candidates[0].is_enabled() and candidates[0].is_editable():
+                            return candidates[0]
+                        break
+        time.sleep(0.05)
+    raise RuntimeError("Expected one editable input associated with the visible Remote URL label")
+
+
 def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False, inspect_virtual=False):
     if key and not observe_only and is_shown(page.get_by_text(key, exact=True)):
         return
@@ -260,8 +288,8 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
     field.press("Tab", timeout=4000)  # Commit any validation that runs on blur.
     if upstream is not None:
         print("UI stage: look for Remote URL", flush=True)
-        url_field = ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
-                          page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10)
+        url_field = remote_url_field(page)
+        print("UI stage: visible Remote URL association verified", flush=True)
         url_field.fill(upstream)
         if url_field.input_value() != upstream:
             raise RuntimeError("Remote URL was not retained by the form")
