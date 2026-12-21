@@ -1,4 +1,6 @@
 """Доказательства UI из одноразового локального Artifactory, не из имитатора."""
+import base64
+import http.client
 import os
 import re
 import sys
@@ -252,16 +254,19 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
+    print("UI stage: repository key filled", flush=True)
     if field.input_value() != key:
         raise RuntimeError("Repository key was not retained by the form")
     field.press("Tab", timeout=4000)  # Commit any validation that runs on blur.
     if upstream is not None:
+        print("UI stage: look for Remote URL", flush=True)
         url_field = ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
                           page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10)
         url_field.fill(upstream)
         if url_field.input_value() != upstream:
             raise RuntimeError("Remote URL was not retained by the form")
         url_field.press("Tab", timeout=4000)
+        print("UI stage: Remote URL retained after blur", flush=True)
     print("UI stage: submit repository form", flush=True)
     submit_candidates = page.get_by_role(
         "button", name=re.compile(rf"^(?:Create\s+{kind}\s+Repository|Save\s*(?:&|and)\s*Finish)$", re.I)
@@ -308,6 +313,40 @@ def versions(page):
     shot(page,"08-контрольные-суммы",lambda:is_shown(page.get_by_text(re.compile("checksum|sha-256",re.I))))
 
 
+def pro_repo_checkpoint(phase):
+    # Same disposable loopback installation and admin; never follow redirects,
+    # and emit fixed labels only, not response text, credentials, or headers.
+    if os.environ.get("ART_LAB_DISPOSABLE") != "1":
+        return True
+    conn = http.client.HTTPConnection(address.hostname, address.port or 80, timeout=8)
+    code, kind = 0, "transport-error"
+    try:
+        secret = base64.b64encode(f"admin:{PASS}".encode()).decode("ascii")
+        conn.request("GET", "/artifactory/api/repositories", headers={"Authorization": "Basic " + secret})
+        response = conn.getresponse()
+        code = response.status
+        kind = "ok" if code == 200 else "unclassified"
+        if code != 200:
+            hint = response.read(4096).decode("utf-8", "replace").casefold()
+            for pattern, category in (
+                (r"license|subscription|artifactory pro", "license-mentioned"),
+                (r"account.{0,24}locked|temporarily.{0,24}locked|too many.{0,35}login", "account-lock-mentioned"),
+                (r"permission denied|not enough permissions|insufficient permissions|does not have permissions", "permission-denied"),
+                (r"invalid credentials|bad credentials|authentication failed", "credentials-rejected"),
+                (r"onboarding|initial setup|setup wizard", "setup-mentioned"),
+                (r"access.{0,25}unavailable|service unavailable|not ready", "service-not-ready"),
+            ):
+                if re.search(pattern, hint):
+                    kind = category
+                    break
+    except (OSError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    print(f"Pro phase {phase}: HTTP {code:03d}; class={kind}", flush=True)
+    return code == 200
+
+
 def main():
     mode=sys.argv[1]
     with sync_playwright() as pw:
@@ -326,6 +365,8 @@ def main():
             elif mode == "basic-artifacts":
                 versions(page)
             elif mode == "pro-setup":
+                if not pro_repo_checkpoint("after-ui-login"):
+                    return
                 repositories(page)
                 for key in ("myapp-dev-local","myapp-prod-local"):
                     try:
@@ -333,6 +374,8 @@ def main():
                     except (RuntimeError,PlaywrightTimeout) as err:
                         print("Репозиторий не подтверждён:",key,type(err).__name__)
                         repositories(page)
+                    if not pro_repo_checkpoint("after-" + key):
+                        return
                 try:
                     repositories(page)
                     new_repo(page, "maven-central", kind="Remote", package="Maven",
@@ -340,11 +383,14 @@ def main():
                     print("OSS Maven Remote maven-central: confirmed in UI", flush=True)
                 except (RuntimeError, PlaywrightTimeout) as err:
                     print("OSS Maven Remote maven-central: not confirmed", type(err).__name__, flush=True)
+                if not pro_repo_checkpoint("after-maven-remote"):
+                    return
                 try:
                     repositories(page)
                     new_repo(page, "", kind="Virtual", package="Maven", inspect_virtual=True)
                 except (RuntimeError, PlaywrightTimeout) as err:
                     print("OSS Virtual editor: not observed", type(err).__name__, flush=True)
+                pro_repo_checkpoint("after-maven-virtual-form")
             else:
                 raise RuntimeError("Неизвестный режим")
         except (RuntimeError,PlaywrightTimeout) as err:
