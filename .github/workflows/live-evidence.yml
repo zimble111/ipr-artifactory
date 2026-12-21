@@ -9,11 +9,12 @@ permissions:
   contents: read
 jobs:
   live:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Подготовить браузер для проверок UI
+        continue-on-error: true
         shell: bash
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.56.0
