@@ -1,0 +1,9 @@
+.env
+.env.*
+.netrc
+.pro-state/
+deploy/
+evidence/
+*.tar.gz
+*.log
+__pycache__/
