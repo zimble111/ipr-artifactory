@@ -10,6 +10,7 @@
 Нужны Docker с Compose, Bash, curl, jq, tar и openssl. На Windows — WSL с интеграцией Docker Desktop, на Linux/macOS — терминал с запущенным Docker. Из корня репозитория:
 
 ```bash
+chmod +x basic.sh pro.sh test-pro.sh
 test -f .env || (umask 077; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
 bash basic.sh up
 ```
