@@ -84,14 +84,52 @@ get_or_put() {
     --connect-timeout 8 --max-time 40 --write-out '%{http_code}' "$@"
 }
 ART_URL="${ART_URL%/}"
-bad_default=$(get_or_put password --output /dev/null "$ART_URL/api/repositories")
-new_admin=$(get_or_put "$ART_PASSWORD" --output "$BASIC_OUT/04-existing-repositories.json" "$ART_URL/api/repositories")
-{
-  printf 'GET /artifactory/api/repositories with initial credentials: HTTP %s\n' "$bad_default"
-  printf 'GET /artifactory/api/repositories with configured credentials: HTTP %s\n' "$new_admin"
-} > "$BASIC_OUT/03-auth-http.txt"
-printf 'Credential verification HTTP statuses: initial=%s configured=%s\n' "$bad_default" "$new_admin"
-[[ "$bad_default" == 401 && "$new_admin" == 200 ]] || die 'Expected initial credentials rejected and configured credentials accepted; see 03-auth-http.txt.'
+# Repository listing is not a reliable admin authentication challenge: it
+# can be served to anonymous users. Probe the documented admin-only read first.
+auth_probe="$ART_URL/api/repositories/existence?type=local"
+auth_body=$(mktemp)
+trap 'rm -f -- "$auth_body"' EXIT
+auth_reason() {
+  local data
+  data=$(LC_ALL=C tr '[:upper:]' '[:lower:]' < "$auth_body")
+  case "$data" in
+    *suspend*|*temporar*block*|*too*many*attempt*) printf '%s' 'temporary authentication suspension' ;;
+    *basic*authentication*disabled*|*basic*auth*not*allowed*) printf '%s' 'basic authentication disabled or unavailable' ;;
+    *password*expir*|*password*chang*required*|*must*change*password*) printf '%s' 'password change or expiration policy' ;;
+    *pro*subscription*|*enterprise*subscription*|*available*only*in*artifactory*pro*|*licens*required*) printf '%s' 'edition or license restriction' ;;
+    *permission*|*forbidden*|*not*authorized*) printf '%s' 'permission denied (details omitted)' ;;
+    *) printf '%s' 'unclassified (response body withheld)' ;;
+  esac
+}
+new_admin=$(get_or_put "$ART_PASSWORD" --output "$auth_body" "$auth_probe")
+printf 'Configured credentials, admin-only GET before testing stock credentials: HTTP %s
+' "$new_admin" | tee "$BASIC_OUT/03-auth-http.txt"
+if [[ "$new_admin" != 200 ]]; then
+  printf 'Configured admin check did not pass: %s
+' "$(auth_reason)" | tee -a "$BASIC_OUT/03-auth-http.txt"
+  die 'No verified administrator API authentication; uploads not attempted.'
+fi
+bad_default=$(get_or_put password --output "$auth_body" "$auth_probe")
+printf 'Initial credentials, admin-only GET: HTTP %s
+' "$bad_default" | tee -a "$BASIC_OUT/03-auth-http.txt"
+[[ "$bad_default" == 401 ]] || die 'Initial credentials were not demonstrably rejected.'
+for ((try=0; try<=13; try++)); do
+  new_admin=$(get_or_put "$ART_PASSWORD" --output "$auth_body" "$auth_probe")
+  [[ "$new_admin" != 200 ]] || break
+  reason=$(auth_reason)
+  if [[ "$new_admin" != 403 || "$reason" != 'temporary authentication suspension' || "$try" == 13 ]]; then
+    printf 'Configured credentials after stock probe: HTTP %s (%s)
+' "$new_admin" "$reason" | tee -a "$BASIC_OUT/03-auth-http.txt"
+    die 'Configured administrative authentication was not verified after the stock probe.'
+  fi
+  sleep 5
+done
+printf 'Configured credentials after stock probe: HTTP %s
+' "$new_admin" | tee -a "$BASIC_OUT/03-auth-http.txt"
+list_code=$(get_or_put "$ART_PASSWORD" --output "$BASIC_OUT/04-existing-repositories.json" "$ART_URL/api/repositories")
+printf 'Configured credentials, repository listing GET: HTTP %s
+' "$list_code" | tee -a "$BASIC_OUT/03-auth-http.txt"
+[[ "$list_code" == 200 ]] || die 'Repository listing was not verified.'
 jq -e --arg key myapp-local 'any(.[]; .key == $key and (.type|ascii_downcase) == "local" and (.packageType|ascii_downcase) == "generic")' \
   "$BASIC_OUT/04-existing-repositories.json" >/dev/null || {
   repo_code=$(get_or_put "$ART_PASSWORD" --request PUT \
