@@ -94,20 +94,35 @@ def repositories(page):
 def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if is_shown(page.get_by_text(key, exact=True)):
         return
-    print("UI stage: repository creation control",flush=True)
-    button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click()
-    print("UI stage: select kind or direct package picker",flush=True)
-    package_label = re.compile(rf"^{package}$", re.I)
-    # On a type-specific empty page "Create a Repository" may open the package
-    # picker directly; on the all-repositories page first choose the repo kind.
-    candidate_package = page.get_by_text(package_label, exact=True)
-    try:
-        ready(candidate_package, timeout=3)
-    except RuntimeError:
-        button(page, rf"^(?:Create )?{kind}( Repository)?$").click()
+    print("UI stage: repository creation control", flush=True)
+    button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click(timeout=8000)
 
-    print("UI stage: select package",flush=True)
-    button(page, rf"^{package}$",timeout=10).click()
+    search = page.get_by_placeholder(re.compile(r"search by package type", re.I))
+    chooser = page.get_by_text("Select Package Type", exact=True)
+    descriptions = {
+        "Local": "Upload and resolve your own packages",
+        "Remote": "Proxy and cache packages hosted remotely",
+        "Virtual": "Access multiple repositories within a single URL",
+    }
+    menu_description = page.get_by_text(descriptions[kind], exact=True)
+    menu_entry = page.get_by_role("menuitem", name=re.compile(rf"^{kind}(?:\s|$)", re.I))
+    try:
+        ready(chooser, search, menu_description, menu_entry, timeout=8)
+    except RuntimeError as err:
+        raise RuntimeError("Create did not show a repository menu or package chooser") from err
+    if not (is_shown(chooser) or is_shown(search)):
+        ready(menu_description, menu_entry, timeout=3).click(timeout=8000)
+        print(f"UI stage: activated {kind} item from create menu", flush=True)
+    try:
+        ready(chooser, search, timeout=12)
+    except RuntimeError as err:
+        raise RuntimeError("Create menu selection did not open package chooser") from err
+    if is_shown(search):
+        ready(search, timeout=2).fill(package)
+    print("UI stage: package chooser open; selecting " + package, flush=True)
+    package_label = re.compile(rf"^{re.escape(package)}$", re.I)
+    ready(page.get_by_role("button", name=package_label),
+          page.get_by_text(package_label, exact=True), timeout=12).click(timeout=8000)
     print("UI stage: repository key field",flush=True)
     field = ready(page.get_by_role("textbox",name=re.compile("repository key",re.I)),
                   page.locator('input[name*=repoKey], input[placeholder*="Repository Key"]'),
@@ -171,7 +186,9 @@ def main():
                 raise RuntimeError("Неизвестный режим")
         except (RuntimeError,PlaywrightTimeout) as err:
             # Ни HTML, ни необработанные исключения с заполненными полями не публикуются.
-            print("Действие через UI не подтверждено:",mode,type(err).__name__)
+            print("Действие через UI не подтверждено:", mode, type(err).__name__)
+            if isinstance(err, RuntimeError):
+                print("UI verification:", str(err).splitlines()[0][:160])
             print("Заголовок экрана:",page.title())
             print("Видимые кнопки:",", ".join(x[:55] for x in page.get_by_role("button").all_text_contents() if x.strip())[:400])
             raise SystemExit(1)
