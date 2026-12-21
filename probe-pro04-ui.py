@@ -25,7 +25,7 @@ def exact(label):
 
 def candidates(page, label, roles):
     for role in roles:
-        for node in page.get_by_role(role, name=label, exact=True).all():
+        for node in page.get_by_role(role, name=exact(label)).all():
             if node.is_visible():
                 yield role, node
 
@@ -112,15 +112,20 @@ def main():
                 create = alternative
             activate(create, "Permission form")  # Open only; no fields filled, no save clicked.
             page.wait_for_timeout(600)
-            seen = []
-            for label in ("New Permission", "Create Permission", "Repositories", "Users", "Groups", "Read", "Deploy/Cache",
-                          "Delete/Overwrite", "Save", "Save & Finish", "Create", "Cancel", "Name", "Permission Name",
-                          "Next", "Selected Repositories", "Available Repositories"):
-                for role in ("tab", "heading", "button", "checkbox", "textbox", "link"):
-                    for node in page.get_by_role(role, name=label, exact=True).all():
-                        if node.is_visible():
-                            seen.append(f"{label}:{role}:{'enabled' if node.is_enabled() else 'disabled'}")
-                            break
+            # Fixed whitelist; print only matching labels, control kinds, states.
+            seen = page.evaluate(r"""() => {
+              const known = /^(new permission|create permission|repositories|resources|users|groups|principals|read|deploy\s*\/\s*cache|delete\s*\/\s*overwrite|save|save & finish|create|cancel|name|permission name|next|selected repositories|available repositories)$/i;
+              const out = [];
+              for (const e of document.querySelectorAll('button,a,input,label,h1,h2,h3,[role=tab],[role=checkbox]')) {
+                if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;
+                const keys = [e.getAttribute('aria-label'),e.getAttribute('placeholder'), e.innerText];
+                const clean = keys.map(k => (k || '').replace(/\s+/g,' ').trim()).find(k=>known.test(k));
+                if (!clean) continue;
+                out.push(clean + ':' + (e.getAttribute('role') || e.tagName.toLowerCase()) + ':' +
+                  ((e.disabled || e.getAttribute('aria-disabled') === 'true') ? 'disabled' : 'enabled'));
+              }
+              return [...new Set(out)].slice(0,30);
+            }""")
             print("Unsaved form controls:", ", ".join(seen) or "none confirmed")
             print(f"Visible edition message={license_indicator(page)}; save was not attempted.")
             return 0 if seen and not license_indicator(page) else 6
