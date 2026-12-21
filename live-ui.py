@@ -91,6 +91,51 @@ def repositories(page):
     button(page,r"^(Add Repositor(y|ies)|Create a Repository)$",timeout=12)
 
 
+def diagnose_picker(page):
+    # No field values, full HTML, screenshots, hrefs, frame URLs, or user text.
+    print("UI picker diagnostic: frame count", len(page.frames), flush=True)
+    js = r"""() => {
+      const shown = el => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
+      };
+      const token = /^(Generic|Select Package Type|Search by package type|Package Type|Repository Key|Create\s+Local\s+Repository|Cancel|Close|Local)$/i;
+      const clean = s => (s || '').replace(/\s+/g,' ').trim();
+      const info = el => ({
+        tag: el.tagName,
+        role: el.getAttribute('role'),
+        modal: el.getAttribute('aria-modal'),
+        classes: [...el.classList].filter(x=>/^[a-zA-Z0-9_-]{1,60}$/.test(x)).slice(0,8),
+        labels: [el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('placeholder'),
+                 el.getAttribute('alt'),el.innerText].map(clean).filter(x=>token.test(x)),
+        disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+        visible: shown(el)
+      });
+      const named = [...document.querySelectorAll('body *')].filter(el =>
+         [el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('placeholder'),
+          el.getAttribute('alt'), el.childElementCount < 3 ? el.innerText : ''].map(clean).some(x=>token.test(x))
+      );
+      return {
+        candidates: named.filter(shown).slice(0,40).map(el=>{
+          let chain=[]; for(let p=el;p&&chain.length<6;p=p.parentElement) chain.push(info(p));
+          return chain;
+        }),
+        dialogs: [...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true]')]
+          .filter(shown).slice(0,12).map(root=>({
+             shell: info(root),
+             controls: [...root.querySelectorAll('button,[role=button],[role=option],[role=menuitem],input,img')]
+                        .filter(shown).slice(0,35).map(info)
+          }))
+      };
+    }"""
+    for index, frame in enumerate(page.frames):
+        try:
+            print("UI picker diagnostic frame", index, frame.evaluate(js), flush=True)
+        except Exception as err:
+            print("UI picker diagnostic frame unavailable", index, type(err).__name__, flush=True)
+
+
 def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if is_shown(page.get_by_text(key, exact=True)):
         return
@@ -159,7 +204,11 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if picker_active:
         if is_shown(search):
             search.filter(visible=True).first.fill(package, timeout=6000)
-        choice = ready(*package_candidates, timeout=10)
+        try:
+            choice = ready(*package_candidates, timeout=10)
+        except RuntimeError:
+            diagnose_picker(page)
+            raise
         print("UI stage: activating scoped package tile", flush=True)
         choice.click(timeout=6500)
         if is_shown(dialog):
