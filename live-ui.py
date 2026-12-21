@@ -117,21 +117,38 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
         ready(chooser, search, timeout=12)
     except RuntimeError as err:
         raise RuntimeError("Create menu selection did not open package chooser") from err
-    if is_shown(search):
-        ready(search, timeout=2).fill(package)
     print("UI stage: package chooser open; selecting " + package, flush=True)
     package_label = re.compile(rf"^{re.escape(package)}$", re.I)
-    ready(page.get_by_role("button", name=package_label),
-          page.get_by_text(package_label, exact=True), timeout=12).click(timeout=8000)
-    print("UI stage: repository key field",flush=True)
-    field = ready(page.get_by_role("textbox",name=re.compile("repository key",re.I)),
-                  page.locator('input[name*=repoKey], input[placeholder*="Repository Key"]'),
-                  page.get_by_role("textbox").filter(visible=True),timeout=10)
+    key_label = re.compile(r"Repository Key", re.I)
+    key_input = page.get_by_role("textbox", name=key_label).or_(
+        page.locator('input[name*=repoKey], input[id*=repoKey], input[placeholder*="Repository Key"]')
+    )
+    if is_shown(chooser) or is_shown(search):
+        package_candidates = (
+            page.get_by_role("button", name=package_label),
+            page.get_by_role("img", name=package_label),
+            page.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
+            page.get_by_text(package_label, exact=True),
+        )
+        package_choice = ready(key_input, *package_candidates, timeout=10)
+        # The picker may already have selected its result and opened the form.
+        if not is_shown(key_input):
+            package_choice.click(timeout=8000)
+
+    print("UI stage: repository key field", flush=True)
+    label = page.locator("label").filter(has_text=key_label)
+    field_near_label = page.get_by_text(key_label).locator(
+        'xpath=ancestor::div[.//input[not(@type="hidden")]][1]'
+    ).locator('input:not([type="hidden"])')
+    field = ready(page.get_by_label(key_label), key_input,
+                  label.locator('xpath=..').locator('input:not([type="hidden"])'),
+                  field_near_label, timeout=16)
     field.fill(key)
     if upstream is not None:
         ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
               page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10).fill(upstream)
-    button(page,r"^(Save\s*(?:&|and)\s*Finish|Create( Local| Remote| Virtual)? Repository|Create a Repository|Save|Create)$",timeout=8).click()
+    print("UI stage: submit repository form", flush=True)
+    button(page, rf"^(Create {kind} Repository|Save\s*(?:&|and)\s*Finish|Save|Create)$", timeout=10).click(timeout=8000)
     ready(page.get_by_text(key,exact=True),timeout=15)
 
 
@@ -190,6 +207,7 @@ def main():
             if isinstance(err, RuntimeError):
                 print("UI verification:", str(err).splitlines()[0][:160])
             print("Заголовок экрана:",page.title())
+            print("UI field labels:", ", ".join(page.locator("label").all_text_contents())[:450])
             print("Видимые кнопки:",", ".join(x[:55] for x in page.get_by_role("button").all_text_contents() if x.strip())[:400])
             raise SystemExit(1)
         finally:
