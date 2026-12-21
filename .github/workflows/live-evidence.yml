@@ -22,7 +22,7 @@ jobs:
       - name: Собрать результаты на отдельном стенде
         shell: bash
         run: bash live-evidence.sh
-      - name: Сохранить только результаты проверок
+      - name: Сохранить только текстовые результаты
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -35,4 +35,3 @@ jobs:
             evidence/live/**/*.aql
             evidence/live/**/*.tsv
             evidence/live/**/*.log
-            evidence/live/**/*.png
