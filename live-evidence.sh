@@ -20,17 +20,13 @@ trap 'rm -rf -- "$scratch"' EXIT
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
 export ART_PASSWORD="LabA9!$(openssl rand -hex 24)"
 printf '::add-mask::%s\n' "$ART_PASSWORD"
+export LIVE_FORCE_FILE_BOOTSTRAP=1
 export LIVE_UI_BOOTSTRAP="$scratch/setup" LIVE_UI_FINAL="$scratch/artifacts"
 cat > "$LIVE_UI_BOOTSTRAP" <<'HOOK'
 #!/usr/bin/env bash
 set +x
 set -euo pipefail
 umask 077
-req=$(mktemp)
-trap 'rm -f -- "$req"' EXIT
-printf '%s' "$ART_PASSWORD" | jq -Rs '{password:.,email:"training-fixture@example.invalid",admin:true}' >"$req"
-code=$(curl -q --noproxy 127.0.0.1 --max-time 25 -sS -u admin:password -H 'Content-Type: application/json' --data-binary "@$req" "$ART_URL/api/security/users/admin" -o /dev/null -w '%{http_code}') || code=error
-printf 'Запрос смены пароля на одноразовом стенде: HTTP %s\n' "$code"
 python3 live-ui.py basic-setup || echo 'Автоматический путь через UI не подтверждён; проверяем REST и сохраняем факты.'
 HOOK
 cat > "$LIVE_UI_FINAL" <<'HOOK'
@@ -55,3 +51,8 @@ else
   printf 'ДЗ-2: стенд не дошёл до публикации 1.0.1, зависимый прогон не запущен.\n' >>"$LIVE_EVIDENCE/run.txt"
 fi
 cat "$LIVE_EVIDENCE/run.txt"
+# Пользователь сначала проверяет снимки; этот CI не публикует изображения.
+if [[ -d "$LIVE_EVIDENCE/ui" ]]; then
+  printf 'Снимков сохранено на раннере (не загружены): %s\n' "$(find "$LIVE_EVIDENCE/ui" -maxdepth 1 -name '*.png' | wc -l)"
+fi
+exit "$rc"

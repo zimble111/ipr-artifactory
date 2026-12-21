@@ -65,7 +65,7 @@ hook() {
 
 # Official Access bootstrapping (without UI): file must be owned by 1030 and
 # mode 0600. Write to the named volume, not a bind-mounted file (Access consumes it).
-if [[ -z "${LIVE_UI_BOOTSTRAP:-}" ]]; then
+if [[ -z "${LIVE_UI_BOOTSTRAP:-}" || ${LIVE_FORCE_FILE_BOOTSTRAP:-0} == 1 ]]; then
   printf 'admin@*=%s\n' "$ART_PASSWORD" | "${compose[@]}" run --rm --no-deps -T --user 0:0 \
     --entrypoint /bin/sh artifactory -ec \
     'dir=/var/opt/jfrog/artifactory/etc/access; install -d -o 1030 -g 1030 "$dir"; umask 077;

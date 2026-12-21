@@ -48,7 +48,8 @@ def is_shown(locator):
 def ui_login(page):
     page.goto(BASE + "/ui/", wait_until="domcontentloaded", timeout=35000)
     user = ready(page.get_by_role("textbox", name=re.compile("user.?name", re.I)),
-                 page.locator('input[autocomplete=username], input[name=username], input[placeholder*="sername"]'),
+                 page.locator('input[autocomplete=username], input[name=username], input[placeholder*="sername"], input[id*="username"]'),
+                 page.locator('input[type=text],input[type=email]'),
                  timeout=25)
     user.fill("admin")
     passwd = ready(page.locator("input[type=password]"), timeout=6)
@@ -170,6 +171,7 @@ def main():
             # Ни HTML, ни необработанные исключения с заполненными полями не публикуются.
             print("Действие через UI не подтверждено:",mode,type(err).__name__)
             print("Заголовок экрана:",page.title())
+            print("Видимые кнопки:",", ".join(x[:55] for x in page.get_by_role("button").all_text_contents() if x.strip())[:400])
             raise SystemExit(1)
         finally:
             browser.close()
