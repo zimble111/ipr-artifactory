@@ -123,26 +123,43 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     key_input = page.get_by_role("textbox", name=key_label).or_(
         page.locator('input[name*=repoKey], input[id*=repoKey], input[placeholder*="Repository Key"]')
     )
-    if is_shown(chooser) or is_shown(search):
-        package_candidates = (
-            page.get_by_role("button", name=package_label),
-            page.get_by_role("img", name=package_label),
-            page.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
-            page.get_by_text(package_label, exact=True),
+    label = page.locator("label").filter(has_text=key_label)
+    text_input = 'input:not([type="hidden"]):not([type="search"]):not([readonly]):not([disabled])'
+    field_near_label = page.get_by_text(re.compile(r"^\s*Repository Key\s*\*?\s*$", re.I)).locator(
+        'xpath=ancestor::div[.//input[not(@type="hidden") and not(@type="search") and not(@readonly) and not(@disabled)]][1]'
+    ).locator(text_input)
+    key_fields = (
+        page.get_by_label(key_label),
+        key_input,
+        label.locator('xpath=..').locator(text_input),
+        field_near_label,
+    )
+    if not any(is_shown(field) for field in key_fields):
+        # Search only inside a single modal anchored by the observed title,
+        # or the closest title ancestor that actually contains the package.
+        dialog = page.get_by_role("dialog").filter(has=chooser)
+        panel = chooser.locator(
+            f'xpath=ancestor::*[.//button[normalize-space(.)="{package}"] or '
+            f'.//*[@title="{package}" or @aria-label="{package}" or @alt="{package}"] or '
+            f'.//*[normalize-space(text())="{package}"]][1]'
         )
-        package_choice = ready(key_input, *package_candidates, timeout=10)
-        # The picker may already have selected its result and opened the form.
-        if not is_shown(key_input):
+        package_candidates = tuple(
+            candidate
+            for scope in (dialog, panel)
+            for candidate in (
+                scope.get_by_role("button", name=package_label),
+                scope.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
+                scope.get_by_text(package_label, exact=True),
+            )
+        )
+        package_choice = ready(*key_fields, *package_candidates, timeout=16)
+        if not any(is_shown(field) for field in key_fields):
+            if not (is_shown(chooser) or is_shown(search)):
+                raise RuntimeError("Package chooser closed before a repository form appeared")
             package_choice.click(timeout=8000)
 
     print("UI stage: repository key field", flush=True)
-    label = page.locator("label").filter(has_text=key_label)
-    field_near_label = page.get_by_text(key_label).locator(
-        'xpath=ancestor::div[.//input[not(@type="hidden")]][1]'
-    ).locator('input:not([type="hidden"])')
-    field = ready(page.get_by_label(key_label), key_input,
-                  label.locator('xpath=..').locator('input:not([type="hidden"])'),
-                  field_near_label, timeout=16)
+    field = ready(*key_fields, timeout=16)
     field.fill(key)
     if upstream is not None:
         ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
