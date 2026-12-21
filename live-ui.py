@@ -136,8 +136,21 @@ def diagnose_picker(page):
             print("UI picker diagnostic frame unavailable", index, type(err).__name__, flush=True)
 
 
-def new_repo(page, key, kind="Local", package="Generic", upstream=None):
-    if is_shown(page.get_by_text(key, exact=True)):
+def package_tile_state(tiles, label):
+    exact = [tile for tile in tiles.all() if tile.is_visible()
+             and " ".join(tile.inner_text(timeout=1200).split()).casefold() == label.casefold()]
+    if not exact:
+        return "not-observed"
+    if len(exact) != 1:
+        return "ambiguous"
+    tile = exact[0]
+    disabled = (not tile.is_enabled() or tile.get_attribute("aria-disabled") == "true"
+                or "is-disabled" in (tile.get_attribute("class") or "").split())
+    return "disabled" if disabled else "enabled"
+
+
+def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_only=False):
+    if not observe_only and is_shown(page.get_by_text(key, exact=True)):
         return
     print("UI stage: repository creation control", flush=True)
     button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click(timeout=8000)
@@ -186,6 +199,16 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     dialog = page.locator('div.el-dialog[role="dialog"][aria-modal="true"]').filter(
         has=page.locator('h2.el-dialog__title').filter(has_text=re.compile(r"^\s*Select Package Type\s*$", re.I))
     ).filter(visible=True)
+    if observe_only:
+        if not is_shown(dialog) or dialog.count() != 1:
+            return "not-observed"
+        tiles = dialog.locator("button.pkg-container").filter(visible=True)
+        for _ in range(24):
+            state = package_tile_state(tiles, package)
+            if state != "not-observed":
+                return state
+            time.sleep(0.25)
+        return "not-observed"
     if is_shown(dialog):
         if dialog.count() != 1:
             raise RuntimeError("Expected exactly one visible package picker")
@@ -290,6 +313,15 @@ def main():
                     except (RuntimeError,PlaywrightTimeout) as err:
                         print("Репозиторий не подтверждён:",key,type(err).__name__)
                         repositories(page)
+                # Read only: no Maven tile click, form submission, or screenshots.
+                for kind in ("Remote", "Virtual"):
+                    try:
+                        page.goto(BASE+"/ui/admin/repositories/local", wait_until="domcontentloaded")
+                        repositories(page)
+                        state = new_repo(page, "", kind, "Maven", observe_only=True)
+                    except (RuntimeError, PlaywrightTimeout):
+                        state = "not-observed"
+                    print(f"OSS Maven picker ({kind}): {state}", flush=True)
             else:
                 raise RuntimeError("Неизвестный режим")
         except (RuntimeError,PlaywrightTimeout) as err:
