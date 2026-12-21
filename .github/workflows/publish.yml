@@ -1,0 +1,40 @@
+name: publish
+'on':
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Подготовить и упаковать приложение
+        shell: bash
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-work/myapp
+          cp main.py .ci-work/myapp/main.py
+          printf '%s\n' "$RUN_NUMBER" > .ci-work/myapp/VERSION
+          tar -czf "myapp-$RUN_NUMBER.tar.gz" -C .ci-work/myapp .
+      - name: Опубликовать на учебном стенде
+        shell: bash
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          ART_URL: ${{ secrets.ART_URL }}
+          ART_USER: ${{ secrets.ART_USER }}
+          ART_PASSWORD: ${{ secrets.ART_PASSWORD }}
+          ART_NO_PROMPT: '1'
+        run: |
+          set -euo pipefail
+          if [[ -z "$ART_URL" || -z "$ART_USER" || -z "$ART_PASSWORD" ]]; then
+            echo "Учебный стенд не настроен: публикация пропущена."
+            exit 0
+          fi
+          # pro.sh использует curl --upload-file (флаг -T) и требует HTTP 201.
+          bash pro.sh ci-upload "$RUN_NUMBER"
