@@ -86,27 +86,29 @@ def shot(page, name, require):
 
 
 def repositories(page):
-    try:
-        nav(page, r"^Administration$", timeout=3).click()
-    except RuntimeError:
-        pass
-    try:
-        nav(page, r"^Repositories$", timeout=5).click()
-        try:
-            nav(page, r"^Local$", timeout=3).click()
-        except RuntimeError:
-            pass
-    except RuntimeError:
-        page.goto(BASE+"/ui/admin/repositories/local",wait_until="domcontentloaded")
+    print("UI stage: open local repository administration", flush=True)
+    page.goto(BASE + "/ui/admin/repositories/local", wait_until="commit", timeout=25000)
     button(page,r"^(Add Repositor(y|ies)|Create a Repository)$",timeout=12)
 
 
 def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     if is_shown(page.get_by_text(key, exact=True)):
         return
+    print("UI stage: repository creation control",flush=True)
     button(page, r"^(Add Repositor(y|ies)|Create a Repository)$").click()
-    button(page, rf"^{kind}( Repository)?$").click()
+    print("UI stage: select kind or direct package picker",flush=True)
+    package_label = re.compile(rf"^{package}$", re.I)
+    # On a type-specific empty page "Create a Repository" may open the package
+    # picker directly; on the all-repositories page first choose the repo kind.
+    candidate_package = page.get_by_text(package_label, exact=True)
+    try:
+        ready(candidate_package, timeout=3)
+    except RuntimeError:
+        button(page, rf"^(?:Create )?{kind}( Repository)?$").click()
+
+    print("UI stage: select package",flush=True)
     button(page, rf"^{package}$",timeout=10).click()
+    print("UI stage: repository key field",flush=True)
     field = ready(page.get_by_role("textbox",name=re.compile("repository key",re.I)),
                   page.locator('input[name*=repoKey], input[placeholder*="Repository Key"]'),
                   page.get_by_role("textbox").filter(visible=True),timeout=10)
