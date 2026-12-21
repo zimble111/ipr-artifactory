@@ -232,9 +232,7 @@ for case_number in 01 02 03 04 05 06 07 08 09; do
   printf '%s: %s (exit %s); %s\n' "$name" "$state" "$status" "$OUT/$name.log"
   if [[ "$name" == pro06 ]]; then
     # Export only the fixed artifact path, HTTP status, and timing for text evidence.
-    grep -E '^(maven-central/junit/junit/4[.]13[.]2/junit-4[.]13[.]2[.]jar: HTTP [0-9]{3}; [0-9.]+ s|Read cached item via Artifactory storage API: HTTP [0-9]{3})done
-printf 'pro10\tworkflow file only; no publishing trigger launched by this script\t-\n' >>"$SUMMARY"
- "$OUT/$name.log" || true
+    grep -E '^(maven-central/junit/junit/4[.]13[.]2/junit-4[.]13[.]2[.]jar: HTTP [0-9]{3}; [0-9.]+ s|Read cached item via Artifactory storage API: HTTP [0-9]{3})$' "$OUT/$name.log" || true
   fi
 done
 printf 'pro10\tworkflow file only; no publishing trigger launched by this script\t-\n' >>"$SUMMARY"
