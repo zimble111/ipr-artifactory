@@ -181,38 +181,35 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
     )
     # The form may appear underneath an active package dialog. Choose the
     # package in that dialog before interacting with the background form.
-    dialog = page.get_by_role("dialog").filter(has=chooser)
-    panel = chooser.locator(
-        f'xpath=ancestor::*[.//button[normalize-space(.)="{package}"] or '
-        f'.//*[@title="{package}" or @aria-label="{package}" or @alt="{package}"] or '
-        f'.//*[normalize-space(text())="{package}"]][1]'
-    )
-    package_candidates = tuple(
-        candidate
-        for scope in (dialog, panel)
-        for candidate in (
-            scope.get_by_role("button", name=package_label),
-            scope.get_by_role("option", name=package_label),
-            scope.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
-            scope.get_by_text(package_label, exact=True),
-        )
-    )
-    picker_active = is_shown(dialog) or is_shown(search)
-    print("UI picker:", "active" if picker_active else "not active",
-          "; exact candidate counts:", [part.count() for part in package_candidates],
-          "; form candidates visible:", [is_shown(part) for part in key_fields], flush=True)
-    if picker_active:
-        if is_shown(search):
-            search.filter(visible=True).first.fill(package, timeout=6000)
-        try:
-            choice = ready(*package_candidates, timeout=10)
-        except RuntimeError:
+    # Verified in OSS #12: the active selector is an Element UI modal,
+    # whose enabled package tiles are native buttons with rendered labels.
+    dialog = page.locator('div.el-dialog[role="dialog"][aria-modal="true"]').filter(
+        has=page.locator('h2.el-dialog__title').filter(has_text=re.compile(r"^\s*Select Package Type\s*$", re.I))
+    ).filter(visible=True)
+    if is_shown(dialog):
+        if dialog.count() != 1:
+            raise RuntimeError("Expected exactly one visible package picker")
+        tiles = dialog.locator("button.pkg-container:not(.is-disabled):not([disabled])").filter(visible=True)
+        chooser_search = dialog.get_by_placeholder(re.compile(r"^Search by package type$", re.I))
+        if is_shown(chooser_search):
+            chooser_search.fill(package, timeout=6000)
+        until = time.monotonic() + 10
+        matches = []
+        while time.monotonic() < until:
+            matches = [tile for tile in tiles.all()
+                       if package_label.fullmatch(" ".join(tile.inner_text(timeout=1500).split()))]
+            if len(matches) == 1:
+                break
+            time.sleep(0.25)
+        if len(matches) != 1:
             diagnose_picker(page)
-            raise
-        print("UI stage: activating scoped package tile", flush=True)
-        choice.click(timeout=6500)
-        if is_shown(dialog):
-            dialog.filter(visible=True).first.wait_for(state="hidden", timeout=7000)
+            raise RuntimeError("Expected one enabled package tile with the requested rendered label")
+        print("UI stage: activating verified enabled package tile", flush=True)
+        matches[0].click(timeout=6500)
+        dialog.wait_for(state="hidden", timeout=7000)
+    elif is_shown(search):
+        diagnose_picker(page)
+        raise RuntimeError("Package search is visible outside the verified modal structure")
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
