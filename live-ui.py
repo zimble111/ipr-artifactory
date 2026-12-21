@@ -217,6 +217,69 @@ def select_transfer_virtual_member(page, member):
     return included.count() == 1 and dest.get_by_role("option").count() == 1 and source.get_by_role("option", name=member, exact=True).count() == 0
 
 
+def single_jf_move_signal(labels, icons):
+    values = [value.strip().casefold() for value in labels + icons if value]
+    if any(re.search(r"(?:\ball\b|double|d-arrow|left|remove|back|[»«‹←<])", value) for value in values):
+        return False
+    return any(re.fullmatch(r"(?:add selected|move (?:selected )?right|[>→›]|(?:[a-z0-9]+[-_])*(?:arrow|chevron)[-_]right)", value)
+               for value in values)
+
+
+def select_observed_jf_transfer_member(page, member):
+    # Scoped to the exact live-observed JF transfer checkbox and Vue panes.
+    checkbox_css = "label.el-checkbox.jf-transfer__checkbox"
+    item = re.compile(r"^\s*" + re.escape(member) + r"\s*$")
+    rows = page.locator(checkbox_css).filter(has_text=item, visible=True).all()
+    if len(rows) != 1:
+        return False
+    row = rows[0]
+    checkbox = row.locator("input[type=checkbox]")
+    scroller = row.locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' vue-recycle-scroller__item-wrapper ')][1]")
+    if checkbox.count() != 1 or scroller.count() != 1:
+        return False
+    scope = scroller
+    for _ in range(8):
+        scope = scope.locator("xpath=..")
+        panes = scope.locator("div.vue-recycle-scroller__item-wrapper").locator("xpath=..").filter(visible=True).all()
+        if len(panes) != 2:
+            if len(panes) > 2:
+                return False
+            continue
+        boxes = [pane.bounding_box() for pane in panes]
+        if not all(boxes):
+            continue
+        index = 0 if boxes[0]["x"] < boxes[1]["x"] else 1
+        left, right = panes[index], panes[1-index]
+        lb, rb = boxes[index], boxes[1-index]
+        if left.locator(checkbox_css).filter(has_text=item, visible=True).count() != 1 or right.locator(checkbox_css).count() != 0:
+            return False
+        candidates = []
+        for button in scope.locator("button").filter(visible=True).all():
+            bb = button.bounding_box()
+            if not bb or not lb["x"]+lb["width"]/2 < bb["x"]+bb["width"]/2 < rb["x"]+rb["width"]/2:
+                continue
+            labels, icons = button.evaluate(r"""el => [
+              [el.innerText, el.getAttribute('aria-label'), el.getAttribute('title')],
+              [...el.querySelectorAll('svg,i,span,use')].slice(0,20).flatMap(n => [
+                ...n.classList, (n.getAttribute('href') || n.getAttribute('xlink:href') || '').split('#').pop()
+              ]).filter(token => /^[a-z0-9_-]{1,60}$/i.test(token))
+            ]""")
+            if single_jf_move_signal(labels, icons):
+                candidates.append(button)
+        if len(candidates) != 1:
+            continue
+        print("OSS Virtual exact JF transfer panes and single right-arrow verified", flush=True)
+        if not checkbox.is_checked():
+            row.click(timeout=4000)
+        if not checkbox.is_checked() or not candidates[0].is_enabled():
+            return False
+        candidates[0].click(timeout=4000)
+        selected = right.locator(checkbox_css).filter(has_text=item, visible=True)
+        ready(selected, timeout=6)
+        return selected.count() == 1 and right.locator(checkbox_css).count() == 1 and left.locator(checkbox_css).filter(has_text=item, visible=True).count() == 0
+    return False
+
+
 def describe_virtual_member_controls(page, member):
     # Only the matching public repository name, known labels, tag/role,
     # safe CSS tokens, and names (not values) of nearby data attributes.
@@ -236,7 +299,7 @@ def describe_virtual_member_controls(page, member):
           .filter(el => visible(el) && norm(el.textContent) === member).slice(0,2);
         return matching.map(el => {
           const chain = [];
-          for (let p = el; p && chain.length < 4; p = p.parentElement) {
+          for (let p = el; p && chain.length < 8; p = p.parentElement) {
             chain.push({node:describe(p), controls:[...p.querySelectorAll('button,select,[role=listbox],[role=checkbox]')]
                        .filter(visible).slice(0,4).map(describe)});
           }
@@ -363,9 +426,11 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None, observe_
         if url_field.input_value() != upstream:
             raise RuntimeError("Remote URL was not retained by the form")
         url_field.press("Tab", timeout=4000)
-        print("UI stage: Remote URL retained after blur", flush=True)
+        if url_field.input_value().rstrip("/") != upstream.rstrip("/"):
+            raise RuntimeError("Remote URL changed after validation; form not submitted")
+        print(f"UI stage: exact public Remote URL retained after blur: {upstream}", flush=True)
     if virtual_member is not None:
-        if not (select_native_virtual_member(page, virtual_member) or select_transfer_virtual_member(page, virtual_member)):
+        if not select_observed_jf_transfer_member(page, virtual_member):
             raise RuntimeError("Virtual member not proven; Save not clicked")
         print(f"OSS Virtual confirmed selected member: {virtual_member}", flush=True)
     print("UI stage: submit repository form", flush=True)

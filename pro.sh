@@ -246,11 +246,20 @@ permission_cleanup() {
   printf 'Удалён только developer-test/test.txt (HTTP 204).\n'
 }
 timed_get() {
-  local target=$1 result code
+  local target=$1 result code class=unclassified response="$TMP/maven-response"
   result=$(curl -q --noproxy localhost,127.0.0.1 --netrc-file "$NETRC" --proto '=http,https' --connect-timeout 10 --max-time 120 \
-    -sS -o /dev/null -w '%{http_code} %{time_total}' "$ART_URL/$target") || die "запрос не завершился: $target"
+    -sS -o "$response" -w '%{http_code} %{time_total}' "$ART_URL/$target") || die "запрос не завершился: $target"
   code=${result%% *}
   printf '%s: HTTP %s; %s s\n' "$target" "$code" "${result#* }"
+  if [[ "$code" != 200 ]]; then
+    # Fixed classes only; never print the response body or auth headers.
+    if LC_ALL=C grep -aiEq 'SSLHandshake|certificate|PKIX|TLS handshake' "$response"; then class=tls-mentioned
+    elif LC_ALL=C grep -aiEq 'timed out|connection refused|unknown host|could not connect' "$response"; then class=upstream-transport-mentioned
+    elif LC_ALL=C grep -aiEq 'artifactory pro|license required|requires a license' "$response"; then class=license-mentioned
+    elif LC_ALL=C grep -aiEq 'not found|could not find|does not exist|not exist' "$response"; then class=not-found-message
+    fi
+    printf 'Maven HTTP response class: %s\n' "$class"
+  fi
   expect "$code" 200 "Скачивание $target"
 }
 promote() {
