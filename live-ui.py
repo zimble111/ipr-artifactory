@@ -134,30 +134,36 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
         label.locator('xpath=..').locator(text_input),
         field_near_label,
     )
-    if not any(is_shown(field) for field in key_fields):
-        # Search only inside a single modal anchored by the observed title,
-        # or the closest title ancestor that actually contains the package.
-        dialog = page.get_by_role("dialog").filter(has=chooser)
-        panel = chooser.locator(
-            f'xpath=ancestor::*[.//button[normalize-space(.)="{package}"] or '
-            f'.//*[@title="{package}" or @aria-label="{package}" or @alt="{package}"] or '
-            f'.//*[normalize-space(text())="{package}"]][1]'
+    # The form may appear underneath an active package dialog. Choose the
+    # package in that dialog before interacting with the background form.
+    dialog = page.get_by_role("dialog").filter(has=chooser)
+    panel = chooser.locator(
+        f'xpath=ancestor::*[.//button[normalize-space(.)="{package}"] or '
+        f'.//*[@title="{package}" or @aria-label="{package}" or @alt="{package}"] or '
+        f'.//*[normalize-space(text())="{package}"]][1]'
+    )
+    package_candidates = tuple(
+        candidate
+        for scope in (dialog, panel)
+        for candidate in (
+            scope.get_by_role("button", name=package_label),
+            scope.get_by_role("option", name=package_label),
+            scope.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
+            scope.get_by_text(package_label, exact=True),
         )
-        package_candidates = tuple(
-            candidate
-            for scope in (dialog, panel)
-            for candidate in (
-                scope.get_by_role("button", name=package_label),
-                scope.locator(f'[title="{package}"], [aria-label="{package}"], img[alt="{package}"]'),
-                scope.get_by_text(package_label, exact=True),
-            )
-        )
-        package_choice = ready(*key_fields, *package_candidates, timeout=16)
-        if not any(is_shown(field) for field in key_fields):
-            if not (is_shown(chooser) or is_shown(search)):
-                raise RuntimeError("Package chooser closed before a repository form appeared")
-            package_choice.click(timeout=8000)
-
+    )
+    picker_active = is_shown(dialog) or is_shown(search)
+    print("UI picker:", "active" if picker_active else "not active",
+          "; exact candidate counts:", [part.count() for part in package_candidates],
+          "; form candidates visible:", [is_shown(part) for part in key_fields], flush=True)
+    if picker_active:
+        if is_shown(search):
+            search.filter(visible=True).first.fill(package, timeout=6000)
+        choice = ready(*package_candidates, timeout=10)
+        print("UI stage: activating scoped package tile", flush=True)
+        choice.click(timeout=6500)
+        if is_shown(dialog):
+            dialog.filter(visible=True).first.wait_for(state="hidden", timeout=7000)
     print("UI stage: repository key field", flush=True)
     field = ready(*key_fields, timeout=16)
     field.fill(key)
@@ -168,18 +174,6 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
         ready(page.get_by_role("textbox", name=re.compile(r"^URL", re.I)),
               page.locator('input[type=url],input[name=url],input[placeholder*="http"]'),timeout=10).fill(upstream)
     print("UI stage: submit repository form", flush=True)
-    picker = page.get_by_role("dialog").filter(has=chooser)
-    if is_shown(picker):
-        selected_package = picker.get_by_role("button", name=package_label)
-        ready(selected_package, timeout=5).click(timeout=5000)
-        if is_shown(picker):
-            raise RuntimeError("Package chooser still open; repository form not submitted")
-        field = ready(*key_fields, timeout=10)
-        if field.input_value() != key:
-            field.fill(key)
-            field.press("Tab", timeout=4000)
-        if field.input_value() != key:
-            raise RuntimeError("Repository key was not retained after package selection")
     submit_candidates = page.get_by_role(
         "button", name=re.compile(rf"^(?:Create\s+{kind}\s+Repository|Save\s*(?:&|and)\s*Finish)$", re.I)
     ).filter(visible=True)
@@ -194,7 +188,7 @@ def new_repo(page, key, kind="Local", package="Generic", upstream=None):
         reason = next((token for token in ("intercepts pointer events", "not stable", "not visible", "not enabled")
                        if token in message), "pointer actionability timeout")
         print("UI submit trial:", reason, flush=True)
-        if not submit.is_visible() or not submit.is_enabled() or field.input_value() != key or is_shown(picker):
+        if not submit.is_visible() or not submit.is_enabled() or field.input_value() != key or is_shown(dialog) or is_shown(search):
             raise RuntimeError("Repository form submit is not visible and enabled") from err
         submit.press("Enter", timeout=5000)
     else:
