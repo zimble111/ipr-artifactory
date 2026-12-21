@@ -42,8 +42,24 @@ date -u +%T
 rc=0
 bash live-basic.sh || rc=$?
 printf 'ДЗ-1: код завершения %s\n' "$rc" >>"$LIVE_EVIDENCE/run.txt"
+# Read-only diagnostic: same URL, current admin, two normal curl credential transports.
+report_repo_auth() {
+  local phase=$1 config_code netrc_code netrc_file="$scratch/probe.netrc"
+  local endpoint="$ART_URL/api/repositories"
+  printf 'machine 127.0.0.1 login "%s" password "%s"\n' "$ART_USER" "$ART_PASSWORD" >"$netrc_file"
+  chmod 600 "$netrc_file"
+  config_code=$(printf 'user = "%s:%s"\n' "$ART_USER" "$ART_PASSWORD" |
+    curl -q --config - --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 8 "$endpoint") || config_code=000
+  netrc_code=$(curl -q --netrc-file "$netrc_file" --noproxy 'localhost,127.0.0.1' \
+    -s -o /dev/null -w '%{http_code}' --max-time 8 "$endpoint") || netrc_code=000
+  rm -f -- "$netrc_file"
+  printf 'Auth probe %s: Basic-config HTTP %s; Pro-netrc HTTP %s\n' \
+    "$phase" "$config_code" "$netrc_code" | tee -a "$LIVE_EVIDENCE/run.txt"
+}
 if [[ -f "$BASIC_OUT/11-upload.json" ]]; then
+  report_repo_auth before-pro-setup
   python3 live-ui.py pro-setup || echo 'Не все репозитории созданы через UI; пробуем доступные проверки.'
+  report_repo_auth after-pro-setup
   pro_rc=0
   bash live-pro.sh || pro_rc=$?
   printf 'ДЗ-2: код завершения %s\n' "$pro_rc" >>"$LIVE_EVIDENCE/run.txt"
