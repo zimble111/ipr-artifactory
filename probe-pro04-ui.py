@@ -25,7 +25,7 @@ def exact(label):
 
 def candidates(page, label, roles):
     for role in roles:
-        for node in page.get_by_role(role, name=exact(label)).all():
+        for node in page.get_by_role(role, name=label, exact=True).all():
             if node.is_visible():
                 yield role, node
 
@@ -111,11 +111,13 @@ def main():
                     return 5
                 create = alternative
             activate(create, "Permission form")  # Open only; no fields filled, no save clicked.
+            page.wait_for_timeout(600)
             seen = []
-            for label in ("Repositories", "Users", "Groups", "Read", "Deploy/Cache", "Delete/Overwrite",
-                          "Save", "Create", "Cancel"):
-                for role in ("tab", "heading", "button", "checkbox"):
-                    for node in page.get_by_role(role, name=exact(label)).all():
+            for label in ("New Permission", "Create Permission", "Repositories", "Users", "Groups", "Read", "Deploy/Cache",
+                          "Delete/Overwrite", "Save", "Save & Finish", "Create", "Cancel", "Name", "Permission Name",
+                          "Next", "Selected Repositories", "Available Repositories"):
+                for role in ("tab", "heading", "button", "checkbox", "textbox", "link"):
+                    for node in page.get_by_role(role, name=label, exact=True).all():
                         if node.is_visible():
                             seen.append(f"{label}:{role}:{'enabled' if node.is_enabled() else 'disabled'}")
                             break
