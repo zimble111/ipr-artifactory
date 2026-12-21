@@ -175,8 +175,20 @@ pro07() {
     skip 'The virtual repository did not return JUnit; verify outbound Maven Central and edition support.'
 }
 pro08() {
-  repo_config myapp-dev-local local generic '{"key":"myapp-dev-local","rclass":"local","packageType":"generic"}'
-  repo_config myapp-prod-local local generic '{"key":"myapp-prod-local","rclass":"local","packageType":"generic"}'
+  local code key
+  code=$(api "/artifactory/api/repositories")
+  require_code "$code" 200 'Read promotion repository inventory'
+  jq -e 'type == "array"' "$BODY" >/dev/null ||
+    { echo 'Repository inventory did not return a JSON array.'; return 1; }
+  # The native UI bootstraps the two repos. Check the same public inventory
+  # as Basic instead of requiring a per-repository configuration response.
+  for key in myapp-dev-local myapp-prod-local; do
+    jq -e --arg key "$key" 'any(.[]; .key == $key and
+      ((.type // "") | ascii_downcase) == "local" and
+      ((.packageType // "") | ascii_downcase) == "generic")' "$BODY" >/dev/null ||
+      skip "Missing exact Local/Generic repository $key in inventory; create it in the Artifactory UI."
+    printf 'Confirmed Local/Generic repository: %s\n' "$key"
+  done
   prepare 1.2.0
   "$PRO" publish-dev 1.2.0
   "$PRO" promote 1.2.0
