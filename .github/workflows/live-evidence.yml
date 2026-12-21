@@ -1,37 +1,29 @@
 name: Проверка лабораторных на Artifactory
-'on':
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/live-evidence.yml'
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  live:
+  probe-pro04:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Подготовить браузер для проверок UI
-        continue-on-error: true
-        shell: bash
+      - name: Install browser for the disposable lab
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.56.0
           python3 -m playwright install --with-deps chromium
-      - name: Собрать результаты на отдельном стенде
+      - name: Boot disposable OSS and inspect permission controls without saving
         shell: bash
-        run: bash live-evidence.sh
-      - name: Сохранить только текстовые результаты
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: artifactory-evidence
-          retention-days: 7
-          if-no-files-found: warn
-          path: |
-            evidence/live/**/*.txt
-            evidence/live/**/*.json
-            evidence/live/**/*.aql
-            evidence/live/**/*.tsv
-            evidence/live/**/*.log
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          export ART_LAB_DISPOSABLE=1 ART_ROUTER_URL=http://127.0.0.1:8082
+          export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+          test ! -e .env
+          printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+          export ART_PASSWORD="LabA9!$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$ART_PASSWORD"
+          printf 'admin@*=%s\n' "$ART_PASSWORD" | docker compose run --rm --no-deps -T --user 0:0 --entrypoint /bin/sh artifactory -ec 'dir=/var/opt/jfrog/artifactory/etc/access; install -d -o 1030 -g 1030 "$dir"; umask 077; cat > "$dir/bootstrap.creds"; chown 1030:1030 "$dir/bootstrap.creds"; chmod 0600 "$dir/bootstrap.creds"'
+          bash basic.sh up
+          python3 probe-pro04-ui.py
