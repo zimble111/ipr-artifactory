@@ -156,8 +156,27 @@ def permission(page, password):
     spec = importlib.util.spec_from_file_location("repo_ui", source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.ui_login(page)
     module.repositories(page)
+    original_button = module.button
+
+    class CreateControl:
+        def __init__(self, locator):
+            self.locator = locator
+
+        def click(self, **_):
+            activate(self.locator, "Create a Repository")
+
+    def basic_button(target, pattern, timeout=5):
+        node = original_button(target, pattern, timeout=timeout)
+        if "Create a Repository" in pattern:
+            return CreateControl(node)
+        return node
+
+    module.button = basic_button
     module.new_repo(page, "myapp-local")
+    print("Known Basic repository setup verified myapp-local", flush=True)
+    normal_click(page, ("Administration",))
     normal_click(page, ("User Management",))
     fill_user(page, password)
     normal_click(page, ("Permissions",))
@@ -231,6 +250,14 @@ def main():
         browser = pw.chromium.launch()
         page = browser.new_page(locale="en-US")
         try:
+            if "--provision" in sys.argv[1:]:
+                password = "Aa9!" + secrets.token_hex(24)
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    print("::add-mask::" + password, flush=True)
+                permission(page, password)
+                functional_test(password)
+                return 0
+
             page.goto(base + "/ui/", wait_until="domcontentloaded", timeout=35000)
             user = page.get_by_role("textbox", name=re.compile("user.?name", re.I)).or_(
                 page.locator('input[autocomplete="username"],input[name="username"],input[id*="username"]')
@@ -249,14 +276,6 @@ def main():
                 print("Unexpected login state; no entitlement conclusion.")
                 return 3
             activate(admin, "Administration")
-
-            if "--provision" in sys.argv[1:]:
-                password = "Aa9!" + secrets.token_hex(24)
-                if os.environ.get("GITHUB_ACTIONS") == "true":
-                    print("::add-mask::" + password, flush=True)
-                permission(page, password)
-                functional_test(password)
-                return 0
 
             nav_roles = ("link", "button", "menuitem", "tab", "treeitem")
             permissions = observe(page, "Permissions", nav_roles, seconds=2)
