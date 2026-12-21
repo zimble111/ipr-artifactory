@@ -84,9 +84,10 @@ get_or_put() {
     --connect-timeout 8 --max-time 40 --write-out '%{http_code}' "$@"
 }
 ART_URL="${ART_URL%/}"
-# Repository listing is not a reliable admin authentication challenge: it
-# can be served to anonymous users. Probe the documented admin-only read first.
-auth_probe="$ART_URL/api/repositories/existence?type=local"
+# The OSS repository list is a connectivity check, not proof of identity.
+# Only a successful write and storage metadata createdBy=admin prove it.
+auth_probe="$ART_URL/api/repositories"
+storage="$ART_URL/api/storage/myapp-local/myapp/1.0.0/myapp-1.0.0.tar.gz"
 auth_body=$(mktemp)
 trap 'rm -f -- "$auth_body"' EXIT
 auth_reason() {
@@ -101,50 +102,42 @@ auth_reason() {
     *) printf '%s' 'unclassified (response body withheld)' ;;
   esac
 }
-new_admin=$(get_or_put "$ART_PASSWORD" --output "$auth_body" "$auth_probe")
-printf 'Configured credentials, admin-only GET before testing stock credentials: HTTP %s
-' "$new_admin" | tee "$BASIC_OUT/03-auth-http.txt"
-if [[ "$new_admin" != 200 ]]; then
-  printf 'Configured admin check did not pass: %s
-' "$(auth_reason)" | tee -a "$BASIC_OUT/03-auth-http.txt"
-  die 'No verified administrator API authentication; uploads not attempted.'
+list_code=$(get_or_put "$ART_PASSWORD" --output "$BASIC_OUT/04-existing-repositories.json" "$auth_probe")
+printf 'Configured credentials, repository listing GET: HTTP %s\n' "$list_code" | tee "$BASIC_OUT/03-auth-http.txt"
+if [[ "$list_code" != 200 ]]; then
+  cp -- "$BASIC_OUT/04-existing-repositories.json" "$auth_body"
+  printf 'Configured API check did not pass: %s\n' "$(auth_reason)" | tee -a "$BASIC_OUT/03-auth-http.txt"
+  die 'No verified configured API response; uploads not attempted.'
 fi
+jq -e --arg key myapp-local 'any(.[]; .key == $key and (.type|ascii_downcase) == "local" and (.packageType|ascii_downcase) == "generic")' \
+  "$BASIC_OUT/04-existing-repositories.json" >/dev/null ||
+  die 'The required Local/Generic repository is absent; create it in the Artifactory UI.'
+
+bash "$basic" upload
+metadata="$BASIC_OUT/07-admin-write.json"
+write_code=$(get_or_put "$ART_PASSWORD" --output "$metadata" "$storage")
+printf 'Uploaded artifact storage metadata: HTTP %s\n' "$write_code" | tee -a "$BASIC_OUT/03-auth-http.txt"
+[[ "$write_code" == 200 ]] || die 'The authenticated write could not be verified using stored metadata.'
+jq -e '.repo == "myapp-local" and .path == "/myapp/1.0.0/myapp-1.0.0.tar.gz" and .createdBy == "admin"' \
+  "$metadata" >/dev/null || die 'The storage record does not confirm the intended artifact was created by admin.'
+printf 'Persisted write confirmed: createdBy=admin\n' | tee -a "$BASIC_OUT/03-auth-http.txt"
+hook "${LIVE_UI_AFTER_UPLOAD:-}"
+
+# One stock-credential check, after proving the intended identity.
 bad_default=$(get_or_put password --output "$auth_body" "$auth_probe")
-printf 'Initial credentials, admin-only GET: HTTP %s
-' "$bad_default" | tee -a "$BASIC_OUT/03-auth-http.txt"
+printf 'Initial credentials, repository listing GET: HTTP %s\n' "$bad_default" | tee -a "$BASIC_OUT/03-auth-http.txt"
 [[ "$bad_default" == 401 ]] || die 'Initial credentials were not demonstrably rejected.'
 for ((try=0; try<=13; try++)); do
-  new_admin=$(get_or_put "$ART_PASSWORD" --output "$auth_body" "$auth_probe")
+  new_admin=$(get_or_put "$ART_PASSWORD" --output "$auth_body" "$storage")
   [[ "$new_admin" != 200 ]] || break
   reason=$(auth_reason)
   if [[ "$new_admin" != 403 || "$reason" != 'temporary authentication suspension' || "$try" == 13 ]]; then
-    printf 'Configured credentials after stock probe: HTTP %s (%s)
-' "$new_admin" "$reason" | tee -a "$BASIC_OUT/03-auth-http.txt"
-    die 'Configured administrative authentication was not verified after the stock probe.'
+    printf 'Configured credentials after stock probe: HTTP %s (%s)\n' "$new_admin" "$reason" | tee -a "$BASIC_OUT/03-auth-http.txt"
+    die 'Configured authentication was not verified after the stock probe.'
   fi
   sleep 5
 done
-printf 'Configured credentials after stock probe: HTTP %s
-' "$new_admin" | tee -a "$BASIC_OUT/03-auth-http.txt"
-list_code=$(get_or_put "$ART_PASSWORD" --output "$BASIC_OUT/04-existing-repositories.json" "$ART_URL/api/repositories")
-printf 'Configured credentials, repository listing GET: HTTP %s
-' "$list_code" | tee -a "$BASIC_OUT/03-auth-http.txt"
-[[ "$list_code" == 200 ]] || die 'Repository listing was not verified.'
-jq -e --arg key myapp-local 'any(.[]; .key == $key and (.type|ascii_downcase) == "local" and (.packageType|ascii_downcase) == "generic")' \
-  "$BASIC_OUT/04-existing-repositories.json" >/dev/null || {
-  repo_code=$(get_or_put "$ART_PASSWORD" --request PUT \
-    --header 'Content-Type: application/json' --data-binary '{"rclass":"local","packageType":"generic"}' \
-    --output "$BASIC_OUT/04-create-rest-response.txt" "$ART_URL/api/repositories/myapp-local")
-  printf 'PUT /artifactory/api/repositories/myapp-local: HTTP %s\n' "$repo_code" \
-    > "$BASIC_OUT/04-create-rest-http.txt"
-  case "$repo_code" in
-    200|201) ;;
-    *) die 'The public repository-creation API did not accept the request; see 04-create-rest-http.txt and response. Use a real native UI bootstrap hook on OSS.' ;;
-  esac
-}
-
-bash "$basic" upload
-hook "${LIVE_UI_AFTER_UPLOAD:-}"
+printf 'Configured credentials after stock probe: HTTP %s\n' "$new_admin" | tee -a "$BASIC_OUT/03-auth-http.txt"
 status=0
 bash "$basic" finish || status=$?
 hook "${LIVE_UI_FINAL:-}"
