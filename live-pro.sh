@@ -155,11 +155,21 @@ pro05() {
   env -u ART_PASSWORD HOME="$home" curl -q --noproxy "$HOST" -n -fsS --max-time 60 \
     "$ART_URL/api/repositories" | jq -r '.[].key'
 }
+require_maven_repo() {
+  local key=$1 class=$2 code
+  code=$(api "/artifactory/api/repositories")
+  require_code "$code" 200 "Verify $key via repository inventory"
+  jq -e 'type == "array"' "$BODY" >/dev/null ||
+    { echo 'Repository inventory did not return a JSON array.'; return 1; }
+  jq -e --arg key "$key" --arg class "$class" 'any(.[]; .key == $key and
+    ((.type // "") | ascii_downcase) == $class and
+    ((.packageType // "") | ascii_downcase) == "maven")' "$BODY" >/dev/null ||
+    skip "Missing exact Maven $class repository $key in inventory; set it up in the Artifactory UI."
+}
 pro06() {
-  local code remote_rc=0
-  repo_config maven-central remote maven '{"key":"maven-central","rclass":"remote","packageType":"maven","url":"https://repo1.maven.org/maven2"}'
-  "$PRO" remote-test || remote_rc=$?
-  if (( remote_rc )); then skip "Maven download did not succeed (exit $remote_rc); verify outbound Maven Central and edition support."; fi
+  local code
+  require_maven_repo maven-central remote
+  "$PRO" remote-test
   code=$(api "/artifactory/api/storage/maven-central-cache/$JUNIT")
   require_code "$code" 200 'Read cached item via Artifactory storage API' ||
     skip 'Two timings were observed but cache presence is not verified by API; inspect the tree.'
@@ -220,5 +230,11 @@ for case_number in 01 02 03 04 05 06 07 08 09; do
   fi
   printf '%s\t%s\t%s\n' "$name" "$state" "$status" >>"$SUMMARY"
   printf '%s: %s (exit %s); %s\n' "$name" "$state" "$status" "$OUT/$name.log"
+  if [[ "$name" == pro06 ]]; then
+    # Export only the fixed artifact path, HTTP status, and timing for text evidence.
+    grep -E '^(maven-central/junit/junit/4[.]13[.]2/junit-4[.]13[.]2[.]jar: HTTP [0-9]{3}; [0-9.]+ s|Read cached item via Artifactory storage API: HTTP [0-9]{3})done
+printf 'pro10\tworkflow file only; no publishing trigger launched by this script\t-\n' >>"$SUMMARY"
+ "$OUT/$name.log" || true
+  fi
 done
 printf 'pro10\tworkflow file only; no publishing trigger launched by this script\t-\n' >>"$SUMMARY"
